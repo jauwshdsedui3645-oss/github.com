@@ -25,7 +25,7 @@ if (fs.existsSync(localFfprobe)) ffmpeg.setFfprobePath(localFfprobe);
 
 const MAX_STICKER_DURATION = 15;
 const MAX_INPUT_DURATION = 16;
-const MAX_STICKER_BYTES = 500 * 1024;
+const MAX_STICKER_BYTES = 550 * 1024;
 const PACK_NAME = "Alya Kujou";
 
 function probeMedia(filePath) {
@@ -41,13 +41,14 @@ function probeMedia(filePath) {
   });
 }
 
+// Mantiene 18-20 FPS constantes y ajusta calidad para no repetir codificación en Render
 function calculateFpsAndQuality(duration, sizeKb) {
-  if (duration > 11) return { fps: 8, quality: 38 };
-  if (duration > 7 || sizeKb > 1500) return { fps: 10, quality: 45 };
-  if (duration > 4 || sizeKb > 700) return { fps: 15, quality: 60 };
-  return { fps: 20, quality: 75 };
+  if (duration > 10) return { fps: 18, quality: 38 };
+  if (sizeKb > 1500) return { fps: 18, quality: 45 };
+  return { fps: 20, quality: 65 };
 }
 
+// Renderizado rápido: compression_level 1 + bilinear (3x-4x más veloz en CPU gratuita)
 function buildAnimatedSticker(inputPath, outputPath, fps, quality, maxDuration) {
   return new Promise((resolve, reject) => {
     ffmpeg(inputPath)
@@ -55,9 +56,10 @@ function buildAnimatedSticker(inputPath, outputPath, fps, quality, maxDuration) 
       .setDuration(maxDuration)
       .outputOptions([
         "-vcodec libwebp",
-        `-vf fps=${fps},scale=512:512:force_original_aspect_ratio=increase:flags=lanczos,crop=512:512`,
+        `-vf fps=${fps},scale=512:512:force_original_aspect_ratio=increase:flags=bilinear,crop=512:512`,
         "-loop 0",
         "-preset default",
+        "-compression_level 1",
         `-q:v ${quality}`,
         "-an",
         "-fps_mode passthrough",
@@ -141,7 +143,7 @@ function safeUnlink(filePath) {
 module.exports = {
   name: "sa",
   aliases: ["stickeraudio", "soundsticker"],
-  description: "Crea un sticker animado con sonido de hasta 15s (video máx. 16s)",
+  description: "Crea un sticker animado con sonido fluido de hasta 15s (video máx. 16s)",
   async execute({ sock, msg, from, sender, args }) {
     const videoTarget = extractVideoMessage(msg);
     const pairTarget = !videoTarget ? extractAudioAndSticker(msg) : null;
@@ -151,9 +153,9 @@ module.exports = {
         from,
         {
           text:
-            "🌸 *Uso de /sa:*\n" +
-            "• Envía o responde a un *video* con `/sa` (duración máxima de 15 segundos).\n" +
-            "• O responde a un *sticker* con un *audio* usando `/sa`.",
+            "「 ✧ 𝐔𝐬𝐨 𝐝𝐞 /𝐬𝐚 ✧ 」\n" +
+            "◈ _Envía o responde a un *video* con `/sa` (duración máxima de 15 segundos)._\n" +
+            "◈ _O responde a un *sticker* con un *audio* usando `/sa`._",
         },
         { quoted: msg }
       );
@@ -164,7 +166,7 @@ module.exports = {
       await sock.sendMessage(
         from,
         {
-          text: `⏱️ El video dura *${videoTarget.seconds}s* y supera el límite. El máximo permitido para crear stickers es de *15 segundos*.`,
+          text: `「 ✧ 𝐋í𝐦𝐢𝐭𝐞 𝐝𝐞 𝐓𝐢𝐞𝐦𝐩𝐨 ✧ 」\n_(｡•́︿•̀｡) El video dura *${videoTarget.seconds}s*. El máximo permitido es de *15 segundos*._`,
         },
         { quoted: msg }
       );
@@ -187,18 +189,22 @@ module.exports = {
       let isAnimated = true;
 
       if (pairTarget) {
-        stickerBuffer = await downloadMediaMessage(
-          pairTarget.sticker,
-          "buffer",
-          {},
-          { logger: sock.logger, reuploadRequest: sock.updateMediaMessage }
-        );
-        const downloadedAudio = await downloadMediaMessage(
-          pairTarget.audio,
-          "buffer",
-          {},
-          { logger: sock.logger, reuploadRequest: sock.updateMediaMessage }
-        );
+        const [downloadedSticker, downloadedAudio] = await Promise.all([
+          downloadMediaMessage(
+            pairTarget.sticker,
+            "buffer",
+            {},
+            { logger: sock.logger, reuploadRequest: sock.updateMediaMessage }
+          ),
+          downloadMediaMessage(
+            pairTarget.audio,
+            "buffer",
+            {},
+            { logger: sock.logger, reuploadRequest: sock.updateMediaMessage }
+          ),
+        ]);
+
+        stickerBuffer = downloadedSticker;
         fs.writeFileSync(rawAudioPath, downloadedAudio);
         const audioMeta = await probeMedia(rawAudioPath);
 
@@ -206,7 +212,7 @@ module.exports = {
           await sock.sendMessage(
             from,
             {
-              text: `⏱️ El audio dura *${audioMeta.duration.toFixed(2)}s*. El límite máximo para crear stickers es de *15 segundos*.`,
+              text: `「 ✧ 𝐋í𝐦𝐢𝐭𝐞 𝐝𝐞 𝐓𝐢𝐞𝐦𝐩𝐨 ✧ 」\n_(｡•́︿•̀｡) El audio dura *${audioMeta.duration.toFixed(2)}s*. El máximo permitido es de *15 segundos*._`,
             },
             { quoted: msg }
           );
@@ -214,7 +220,10 @@ module.exports = {
           return;
         }
 
-        finalDuration = Math.min(MAX_STICKER_DURATION, Math.max(1, audioMeta.duration || pairTarget.audio.seconds || 5));
+        finalDuration = Math.min(
+          MAX_STICKER_DURATION,
+          Math.max(1, audioMeta.duration || pairTarget.audio.seconds || 5)
+        );
         isAnimated = Boolean(pairTarget.sticker.message.stickerMessage?.isAnimated);
 
         await extractAudioTrack(rawAudioPath, audioPath, finalDuration);
@@ -237,7 +246,7 @@ module.exports = {
           await sock.sendMessage(
             from,
             {
-              text: `⏱️ El video dura *${duration.toFixed(2)}s*. El máximo permitido para los stickers es de *15 segundos*.`,
+              text: `「 ✧ 𝐋í𝐦𝐢𝐭𝐞 𝐝𝐞 𝐓𝐢𝐞𝐦𝐩𝐨 ✧ 」\n_(｡•́︿•̀｡) El video dura *${duration.toFixed(2)}s*. El máximo permitido es de *15 segundos*._`,
             },
             { quoted: msg }
           );
@@ -256,15 +265,19 @@ module.exports = {
         const sizeKb = Math.max(1, Math.round(buffer.length / 1024));
         const { fps, quality } = calculateFpsAndQuality(finalDuration, sizeKb);
 
-        await buildAnimatedSticker(inputPath, stickerPath, fps, quality, finalDuration);
+        // Procesa el sticker animado y el audio AL MISMO TIEMPO para mayor velocidad
+        const [, extractedAudio] = await Promise.all([
+          buildAnimatedSticker(inputPath, stickerPath, fps, quality, finalDuration),
+          hasAudio
+            ? extractAudioTrack(inputPath, audioPath, finalDuration).then(() => fs.readFileSync(audioPath))
+            : Promise.resolve(null),
+        ]);
+
         stickerBuffer = fs.readFileSync(stickerPath);
+        audioBuffer = extractedAudio;
 
         if (stickerBuffer.length > MAX_STICKER_BYTES) {
-          await buildAnimatedSticker(inputPath, stickerPath, 7, 30, finalDuration);
-          stickerBuffer = fs.readFileSync(stickerPath);
-        }
-        if (stickerBuffer.length > MAX_STICKER_BYTES) {
-          await buildAnimatedSticker(inputPath, stickerPath, 6, 25, finalDuration);
+          await buildAnimatedSticker(inputPath, stickerPath, 18, 25, finalDuration);
           stickerBuffer = fs.readFileSync(stickerPath);
         }
 
@@ -276,25 +289,24 @@ module.exports = {
           await sock.sendMessage(from, { react: { text: "✅", key: msg.key } }).catch(() => {});
           return;
         }
-
-        await extractAudioTrack(inputPath, audioPath, finalDuration);
-        audioBuffer = fs.readFileSync(audioPath);
       }
 
-      const uploadedSticker = await prepareWAMessageMedia(
-        { sticker: stickerBuffer, isAnimated },
-        { upload: sock.waUploadToServer }
-      );
-
-      const uploadedAudio = await prepareWAMessageMedia(
-        {
-          audio: audioBuffer,
-          mimetype: "audio/ogg; codecs=opus",
-          ptt: false,
-          seconds: Math.max(1, Math.round(finalDuration)),
-        },
-        { upload: sock.waUploadToServer }
-      );
+      // Sube el sticker y el audio en paralelo a WhatsApp
+      const [uploadedSticker, uploadedAudio] = await Promise.all([
+        prepareWAMessageMedia(
+          { sticker: stickerBuffer, isAnimated },
+          { upload: sock.waUploadToServer }
+        ),
+        prepareWAMessageMedia(
+          {
+            audio: audioBuffer,
+            mimetype: "audio/ogg; codecs=opus",
+            ptt: false,
+            seconds: Math.max(1, Math.round(finalDuration)),
+          },
+          { upload: sock.waUploadToServer }
+        ),
+      ]);
 
       const { rootMsg, restore } = buildSoundStickerPayload(
         uploadedSticker.stickerMessage,
@@ -314,7 +326,7 @@ module.exports = {
       console.error("Error en /sa:", err);
       await sock.sendMessage(
         from,
-        { text: "❌ No pude crear el sticker con sonido. Intenta con otro video." },
+        { text: "「 ✧ 𝐄𝐫𝐫𝐨𝐫 ✧ 」\n_(｡•́︿•̀｡) No pude crear el sticker con sonido. Intenta con otro video._" },
         { quoted: msg }
       );
     } finally {
